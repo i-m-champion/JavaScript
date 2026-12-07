@@ -1,0 +1,2403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Car &amp; Sound Studio</title>
+</head>
+<body style="margin: 0; background: #07090f;">
+  <div id="car-studio-root"></div>
+  <script>
+/**
+ * Car & Sound Studio — 100% Self-Contained Single-File JS
+ * ---------------------------------------------------------------------------
+ * Zero external images, zero external audio files.
+ * - All 6 car styles, wheels, lights, particles, and themed scenes are drawn
+ *   procedurally with HTML5 Canvas.
+ * - All 6 engine sounds, starter cranks, gear shifts, turbo blow-offs, exhaust
+ *   crackles, and horns are synthesized in real time via the Web Audio API.
+ *
+ * Programmatic API available at window.CarStudio
+ */
+(function (global) {
+  'use strict';
+
+  // Prevent duplicate initialization if script is loaded twice
+  if (global.__CAR_STUDIO_LOADED__) {
+    if (global.CarStudio && typeof global.CarStudio.mount === 'function') {
+      global.CarStudio.mount();
+    }
+    return;
+  }
+  global.__CAR_STUDIO_LOADED__ = true;
+
+  // =========================================================================
+  // 1. CAR & SOUND DEFINITIONS (Styles + Audio Profiles)
+  // =========================================================================
+  const CARS = [
+    {
+      id: 'muscle',
+      name: '1970 Dodge Charger R/T',
+      subtitle: 'Classic V8 Muscle',
+      badge: 'V8',
+      accent: '#ff4d2e',
+      defaultPaint: '#c81e1e',
+      swatches: ['#c81e1e', '#1e293b', '#f59e0b', '#1d4ed8', '#059669'],
+      idleRpm: 780,
+      redlineRpm: 6800,
+      maxSpeed: 245,
+      gears: 5,
+      scene: 'sunset_highway',
+      soundLabel: 'Cross-Plane V8 Rumble',
+      hornLabel: 'Dual-Tone Muscle Horn',
+      specs: { power: '425 HP', drive: 'RWD', weight: '1,650 kg' }
+    },
+    {
+      id: 'hypercar',
+      name: 'Lamborghini Huracán STO',
+      subtitle: 'Track V10 Supercar',
+      badge: 'V10',
+      accent: '#00d2ff',
+      defaultPaint: '#0ea5e9',
+      swatches: ['#0ea5e9', '#f43f5e', '#eab308', '#e2e8f0', '#7c3aed'],
+      idleRpm: 1350,
+      redlineRpm: 11200,
+      maxSpeed: 310,
+      gears: 7,
+      scene: 'race_circuit',
+      soundLabel: 'Screaming 11k RPM V10',
+      hornLabel: 'Pit-Lane Track Chime',
+      specs: { power: '631 HP', drive: 'RWD', weight: '1,339 kg' }
+    },
+    {
+      id: 'jdm',
+      name: 'Mazda RX-7 FD3S',
+      subtitle: '90s Turbo Rotary Coupe',
+      badge: 'TURBO',
+      accent: '#ec4899',
+      defaultPaint: '#db2777',
+      swatches: ['#db2777', '#facc15', '#f8fafc', '#2563eb', '#14b8a6'],
+      idleRpm: 950,
+      redlineRpm: 8800,
+      maxSpeed: 288,
+      gears: 6,
+      scene: 'neon_expressway',
+      soundLabel: 'Turbo Rotary + BOV Flutter',
+      hornLabel: 'JDM Twin-Tone Horn',
+      specs: { power: '276 HP', drive: 'RWD', weight: '1,260 kg' }
+    },
+    {
+      id: 'electric',
+      name: 'Porsche Taycan Turbo GT',
+      subtitle: '2-Speed Electric Coupe',
+      badge: 'EV',
+      accent: '#22d3ee',
+      defaultPaint: '#1e293b',
+      swatches: ['#1e293b', '#06b6d4', '#f8fafc', '#6366f1', '#10b981'],
+      idleRpm: 400,
+      redlineRpm: 14000,
+      maxSpeed: 305,
+      gears: 2,
+      scene: 'cyber_grid',
+      soundLabel: 'Dual-Inverter Synth Whine',
+      hornLabel: 'Harmonic Cyber Chime',
+      specs: { power: '1,019 HP', drive: 'AWD', weight: '2,220 kg' }
+    },
+    {
+      id: 'offroad',
+      name: 'Ford F-250 Power Stroke',
+      subtitle: '4x4 Turbo-Diesel Truck',
+      badge: '4x4',
+      accent: '#f59e0b',
+      defaultPaint: '#65734b',
+      swatches: ['#65734b', '#d97706', '#991b1b', '#334155', '#d6b88d'],
+      idleRpm: 680,
+      redlineRpm: 4600,
+      maxSpeed: 178,
+      gears: 6,
+      scene: 'canyon_trail',
+      soundLabel: 'Heavy Turbo-Diesel V8',
+      hornLabel: 'Rig Air Horn',
+      specs: { power: '500 HP', drive: '4WD', weight: '2,720 kg' }
+    },
+    {
+      id: 'vintage',
+      name: '1958 Jaguar XK150',
+      subtitle: 'Classic GT Roadster',
+      badge: 'GT',
+      accent: '#34d399',
+      defaultPaint: '#14532d',
+      swatches: ['#14532d', '#7f1d1d', '#1e3a8a', '#e7e5e4', '#92400e'],
+      idleRpm: 720,
+      redlineRpm: 5800,
+      maxSpeed: 205,
+      gears: 4,
+      scene: 'coastal_road',
+      soundLabel: 'Carbureted Inline-6 Purr',
+      hornLabel: 'Vintage Brass "Ahooga"',
+      specs: { power: '250 HP', drive: 'RWD', weight: '1,390 kg' }
+    }
+  ];
+
+  const CAR_MAP = Object.create(null);
+  CARS.forEach((c) => { CAR_MAP[c.id] = c; });
+
+  // =========================================================================
+  // 2. PROCEDURAL WEB AUDIO ENGINE (Zero external audio files)
+  // =========================================================================
+  class ProceduralAudioEngine {
+    constructor() {
+      this.ctx = null;
+      this.masterGain = null;
+      this.compressor = null;
+      this.noiseBuffer = null;
+      this.activeNodes = [];
+      this.running = false;
+      this.profileId = 'muscle';
+      this.masterVolume = 0.65;
+      this.toneShift = 1.0;
+      this.lastThrottle = 0;
+      this.lastCrackleTime = 0;
+      this.lastBovTime = 0;
+    }
+
+    ensureContext() {
+      if (!this.ctx) {
+        const AudioCtx = global.AudioContext || global.webkitAudioContext;
+        if (!AudioCtx) return null;
+        this.ctx = new AudioCtx();
+        this.compressor = this.ctx.createDynamicsCompressor();
+        this.compressor.threshold.value = -14;
+        this.compressor.knee.value = 18;
+        this.compressor.ratio.value = 6;
+        this.compressor.attack.value = 0.004;
+        this.compressor.release.value = 0.15;
+
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = this.masterVolume;
+
+        this.compressor.connect(this.masterGain);
+        this.masterGain.connect(this.ctx.destination);
+        this.noiseBuffer = this._createNoiseBuffer(2.0);
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    }
+
+    _createNoiseBuffer(seconds) {
+      const rate = this.ctx.sampleRate;
+      const len = Math.floor(rate * seconds);
+      const buf = this.ctx.createBuffer(1, len, rate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      return buf;
+    }
+
+    _makeDistortionCurve(amount) {
+      const n = 256;
+      const curve = new Float32Array(n);
+      const deg = Math.PI / 180;
+      for (let i = 0; i < n; i++) {
+        const x = (i * 2) / n - 1;
+        curve[i] = ((3 + amount) * x * 20 * deg) / (Math.PI + amount * Math.abs(x));
+      }
+      return curve;
+    }
+
+    setVolume(v) {
+      this.masterVolume = Math.max(0, Math.min(1, v));
+      if (this.masterGain && this.ctx) {
+        this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.03);
+      }
+    }
+
+    setToneShift(mult) {
+      this.toneShift = Math.max(0.7, Math.min(1.35, mult));
+    }
+
+    start(profileId, playCrank = true) {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      this.stop(true);
+      this.profileId = profileId || this.profileId;
+      this.running = true;
+
+      if (playCrank) {
+        this._playStarter(this.profileId);
+      }
+
+      const startDelay = playCrank ? (this.profileId === 'electric' ? 0.08 : 0.34) : 0.02;
+      const t0 = ctx.currentTime + startDelay;
+
+      this.engineGain = ctx.createGain();
+      this.engineGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      this.engineGain.gain.exponentialRampToValueAtTime(0.85, t0 + 0.22);
+      this.engineGain.connect(this.compressor);
+
+      this.nodes = {};
+      this.activeNodes = [this.engineGain];
+
+      if (this.profileId === 'muscle') {
+        this._buildMuscle(ctx, t0);
+      } else if (this.profileId === 'hypercar') {
+        this._buildHypercar(ctx, t0);
+      } else if (this.profileId === 'jdm') {
+        this._buildJdm(ctx, t0);
+      } else if (this.profileId === 'electric') {
+        this._buildElectric(ctx, t0);
+      } else if (this.profileId === 'offroad') {
+        this._buildOffroad(ctx, t0);
+      } else {
+        this._buildVintage(ctx, t0);
+      }
+    }
+
+    stop(immediate = false) {
+      this.running = false;
+      if (!this.ctx || !this.activeNodes.length) return;
+      const now = this.ctx.currentTime;
+      const nodesToStop = this.activeNodes.slice();
+      this.activeNodes = [];
+      this.nodes = null;
+
+      if (this.engineGain) {
+        try {
+          this.engineGain.gain.cancelScheduledValues(now);
+          this.engineGain.gain.setTargetAtTime(0.0001, now, immediate ? 0.015 : 0.06);
+        } catch (_) {}
+      }
+
+      setTimeout(() => {
+        nodesToStop.forEach((n) => {
+          try { if (typeof n.stop === 'function') n.stop(); } catch (_) {}
+          try { if (typeof n.disconnect === 'function') n.disconnect(); } catch (_) {}
+        });
+      }, immediate ? 40 : 180);
+    }
+
+    switchProfile(profileId) {
+      const wasRunning = this.running;
+      this.profileId = profileId;
+      if (wasRunning) {
+        this.start(profileId, false);
+      }
+    }
+
+    _reg(node) {
+      this.activeNodes.push(node);
+      return node;
+    }
+
+    // --- Engine Builders ---
+    _buildMuscle(ctx, t0) {
+      const shaper = this._reg(ctx.createWaveShaper());
+      shaper.curve = this._makeDistortionCurve(45);
+
+      const lp = this._reg(ctx.createBiquadFilter());
+      lp.type = 'lowpass';
+      lp.frequency.value = 320;
+      lp.Q.value = 3.2;
+
+      const subOsc = this._reg(ctx.createOscillator());
+      subOsc.type = 'triangle';
+      const mainOsc = this._reg(ctx.createOscillator());
+      mainOsc.type = 'sawtooth';
+      const detuneOsc = this._reg(ctx.createOscillator());
+      detuneOsc.type = 'sawtooth';
+
+      // Loping V8 cam idle LFO
+      const camLfo = this._reg(ctx.createOscillator());
+      camLfo.type = 'sine';
+      camLfo.frequency.value = 7.5;
+      const camDepth = this._reg(ctx.createGain());
+      camDepth.gain.value = 0.22;
+
+      const rumbleGain = this._reg(ctx.createGain());
+      rumbleGain.gain.value = 0.45;
+      camLfo.connect(camDepth);
+      camDepth.connect(rumbleGain.gain);
+
+      const subGain = this._reg(ctx.createGain());
+      subGain.gain.value = 0.5;
+
+      // Exhaust air noise
+      const noise = this._reg(ctx.createBufferSource());
+      noise.buffer = this.noiseBuffer;
+      noise.loop = true;
+      const noiseBp = this._reg(ctx.createBiquadFilter());
+      noiseBp.type = 'bandpass';
+      noiseBp.frequency.value = 180;
+      noiseBp.Q.value = 1.1;
+      const noiseGain = this._reg(ctx.createGain());
+      noiseGain.gain.value = 0.14;
+
+      subOsc.connect(subGain);
+      subGain.connect(lp);
+      mainOsc.connect(rumbleGain);
+      detuneOsc.connect(rumbleGain);
+      rumbleGain.connect(shaper);
+      shaper.connect(lp);
+      noise.connect(noiseBp);
+      noiseBp.connect(noiseGain);
+      noiseGain.connect(lp);
+      lp.connect(this.engineGain);
+
+      [subOsc, mainOsc, detuneOsc, camLfo, noise].forEach((n) => n.start(t0));
+      this.nodes = { subOsc, mainOsc, detuneOsc, camLfo, camDepth, lp, noiseBp, noiseGain };
+    }
+
+    _buildHypercar(ctx, t0) {
+      const shaper = this._reg(ctx.createWaveShaper());
+      shaper.curve = this._makeDistortionCurve(28);
+
+      const bp = this._reg(ctx.createBiquadFilter());
+      bp.type = 'bandpass';
+      bp.frequency.value = 750;
+      bp.Q.value = 1.6;
+
+      const hs = this._reg(ctx.createBiquadFilter());
+      hs.type = 'highshelf';
+      hs.frequency.value = 1400;
+      hs.gain.value = 5;
+
+      const osc1 = this._reg(ctx.createOscillator());
+      osc1.type = 'sawtooth';
+      const osc2 = this._reg(ctx.createOscillator());
+      osc2.type = 'sawtooth';
+      const osc3 = this._reg(ctx.createOscillator());
+      osc3.type = 'triangle';
+
+      const g1 = this._reg(ctx.createGain()); g1.gain.value = 0.34;
+      const g2 = this._reg(ctx.createGain()); g2.gain.value = 0.26;
+      const g3 = this._reg(ctx.createGain()); g3.gain.value = 0.24;
+
+      const air = this._reg(ctx.createBufferSource());
+      air.buffer = this.noiseBuffer;
+      air.loop = true;
+      const airBp = this._reg(ctx.createBiquadFilter());
+      airBp.type = 'bandpass';
+      airBp.frequency.value = 2100;
+      airBp.Q.value = 2.0;
+      const airGain = this._reg(ctx.createGain());
+      airGain.gain.value = 0.08;
+
+      osc1.connect(g1); osc2.connect(g2); osc3.connect(g3);
+      g1.connect(shaper); g2.connect(shaper); g3.connect(shaper);
+      shaper.connect(bp);
+      bp.connect(hs);
+      air.connect(airBp);
+      airBp.connect(airGain);
+      airGain.connect(hs);
+      hs.connect(this.engineGain);
+
+      [osc1, osc2, osc3, air].forEach((n) => n.start(t0));
+      this.nodes = { osc1, osc2, osc3, bp, airBp, airGain };
+    }
+
+    _buildJdm(ctx, t0) {
+      const shaper = this._reg(ctx.createWaveShaper());
+      shaper.curve = this._makeDistortionCurve(34);
+
+      const lp = this._reg(ctx.createBiquadFilter());
+      lp.type = 'lowpass';
+      lp.frequency.value = 900;
+      lp.Q.value = 2.2;
+
+      const osc1 = this._reg(ctx.createOscillator());
+      osc1.type = 'sawtooth';
+      const osc2 = this._reg(ctx.createOscillator());
+      osc2.type = 'square';
+      const mod = this._reg(ctx.createOscillator());
+      mod.type = 'sine';
+      const modGain = this._reg(ctx.createGain());
+      modGain.gain.value = 18;
+
+      mod.connect(modGain);
+      modGain.connect(osc1.frequency);
+
+      const g1 = this._reg(ctx.createGain()); g1.gain.value = 0.36;
+      const g2 = this._reg(ctx.createGain()); g2.gain.value = 0.14;
+
+      // Turbocharger spool whistle
+      const turboOsc = this._reg(ctx.createOscillator());
+      turboOsc.type = 'sine';
+      const turboGain = this._reg(ctx.createGain());
+      turboGain.gain.value = 0.005;
+
+      const hiss = this._reg(ctx.createBufferSource());
+      hiss.buffer = this.noiseBuffer;
+      hiss.loop = true;
+      const hissBp = this._reg(ctx.createBiquadFilter());
+      hissBp.type = 'bandpass';
+      hissBp.frequency.value = 3400;
+      hissBp.Q.value = 4.5;
+      const hissGain = this._reg(ctx.createGain());
+      hissGain.gain.value = 0.02;
+
+      osc1.connect(g1); osc2.connect(g2);
+      g1.connect(shaper); g2.connect(shaper);
+      shaper.connect(lp);
+      lp.connect(this.engineGain);
+
+      turboOsc.connect(turboGain);
+      turboGain.connect(this.engineGain);
+      hiss.connect(hissBp);
+      hissBp.connect(hissGain);
+      hissGain.connect(this.engineGain);
+
+      [osc1, osc2, mod, turboOsc, hiss].forEach((n) => n.start(t0));
+      this.nodes = { osc1, osc2, mod, modGain, lp, turboOsc, turboGain, hissBp, hissGain };
+    }
+
+    _buildElectric(ctx, t0) {
+      const osc1 = this._reg(ctx.createOscillator());
+      osc1.type = 'sine';
+      const osc2 = this._reg(ctx.createOscillator());
+      osc2.type = 'triangle';
+      const osc3 = this._reg(ctx.createOscillator());
+      osc3.type = 'sine';
+
+      const bp = this._reg(ctx.createBiquadFilter());
+      bp.type = 'bandpass';
+      bp.frequency.value = 600;
+      bp.Q.value = 0.9;
+
+      const g1 = this._reg(ctx.createGain()); g1.gain.value = 0.34;
+      const g2 = this._reg(ctx.createGain()); g2.gain.value = 0.16;
+      const g3 = this._reg(ctx.createGain()); g3.gain.value = 0.14;
+
+      // Subtle futuristic inverter air hum
+      const wind = this._reg(ctx.createBufferSource());
+      wind.buffer = this.noiseBuffer;
+      wind.loop = true;
+      const windBp = this._reg(ctx.createBiquadFilter());
+      windBp.type = 'bandpass';
+      windBp.frequency.value = 1200;
+      windBp.Q.value = 2.5;
+      const windGain = this._reg(ctx.createGain());
+      windGain.gain.value = 0.025;
+
+      osc1.connect(g1); osc2.connect(g2); osc3.connect(g3);
+      g1.connect(bp); g2.connect(bp); g3.connect(bp);
+      bp.connect(this.engineGain);
+      wind.connect(windBp);
+      windBp.connect(windGain);
+      windGain.connect(this.engineGain);
+
+      [osc1, osc2, osc3, wind].forEach((n) => n.start(t0));
+      this.nodes = { osc1, osc2, osc3, bp, g2, g3, windBp, windGain };
+    }
+
+    _buildOffroad(ctx, t0) {
+      const shaper = this._reg(ctx.createWaveShaper());
+      shaper.curve = this._makeDistortionCurve(55);
+
+      const lp = this._reg(ctx.createBiquadFilter());
+      lp.type = 'lowpass';
+      lp.frequency.value = 260;
+      lp.Q.value = 2.6;
+
+      // Diesel knock pulse modulation
+      const knockOsc = this._reg(ctx.createOscillator());
+      knockOsc.type = 'square';
+      const bassOsc = this._reg(ctx.createOscillator());
+      bassOsc.type = 'sawtooth';
+
+      const clatter = this._reg(ctx.createBufferSource());
+      clatter.buffer = this.noiseBuffer;
+      clatter.loop = true;
+      const clatterBp = this._reg(ctx.createBiquadFilter());
+      clatterBp.type = 'bandpass';
+      clatterBp.frequency.value = 880;
+      clatterBp.Q.value = 3.2;
+
+      const clatterAmp = this._reg(ctx.createGain());
+      clatterAmp.gain.value = 0.18;
+      const knockDepth = this._reg(ctx.createGain());
+      knockDepth.gain.value = 0.16;
+      knockOsc.connect(knockDepth);
+      knockDepth.connect(clatterAmp.gain);
+
+      const turbo = this._reg(ctx.createOscillator());
+      turbo.type = 'sine';
+      const turboGain = this._reg(ctx.createGain());
+      turboGain.gain.value = 0.008;
+
+      const bassGain = this._reg(ctx.createGain());
+      bassGain.gain.value = 0.48;
+
+      bassOsc.connect(bassGain);
+      bassGain.connect(shaper);
+      shaper.connect(lp);
+      lp.connect(this.engineGain);
+
+      clatter.connect(clatterBp);
+      clatterBp.connect(clatterAmp);
+      clatterAmp.connect(this.engineGain);
+
+      turbo.connect(turboGain);
+      turboGain.connect(this.engineGain);
+
+      [knockOsc, bassOsc, clatter, turbo].forEach((n) => n.start(t0));
+      this.nodes = { knockOsc, bassOsc, clatterBp, clatterAmp, lp, turbo, turboGain };
+    }
+
+    _buildVintage(ctx, t0) {
+      const lp = this._reg(ctx.createBiquadFilter());
+      lp.type = 'lowpass';
+      lp.frequency.value = 460;
+      lp.Q.value = 1.4;
+
+      const osc1 = this._reg(ctx.createOscillator());
+      osc1.type = 'triangle';
+      const osc2 = this._reg(ctx.createOscillator());
+      osc2.type = 'sine';
+      const osc3 = this._reg(ctx.createOscillator());
+      osc3.type = 'sawtooth';
+
+      // Soft mechanical flutter
+      const lfo = this._reg(ctx.createOscillator());
+      lfo.type = 'sine';
+      lfo.frequency.value = 11;
+      const lfoGain = this._reg(ctx.createGain());
+      lfoGain.gain.value = 0.08;
+
+      const g1 = this._reg(ctx.createGain()); g1.gain.value = 0.42;
+      const g2 = this._reg(ctx.createGain()); g2.gain.value = 0.25;
+      const g3 = this._reg(ctx.createGain()); g3.gain.value = 0.14;
+
+      lfo.connect(lfoGain);
+      lfoGain.connect(g1.gain);
+
+      osc1.connect(g1); osc2.connect(g2); osc3.connect(g3);
+      g1.connect(lp); g2.connect(lp); g3.connect(lp);
+      lp.connect(this.engineGain);
+
+      [osc1, osc2, osc3, lfo].forEach((n) => n.start(t0));
+      this.nodes = { osc1, osc2, osc3, lfo, lp };
+    }
+
+    // --- Continuous Frame Update ---
+    update(rpm, throttle, speedRatio, redlineRpm) {
+      if (!this.running || !this.ctx || !this.nodes) return;
+      const now = this.ctx.currentTime;
+      const normRpm = Math.max(0.05, Math.min(1.1, rpm / redlineRpm));
+      const t = this.toneShift;
+      const n = this.nodes;
+
+      // Detect rapid throttle lift-off for BOV / exhaust pops
+      if (this.lastThrottle > 0.55 && throttle < 0.15) {
+        if (this.profileId === 'jdm' && normRpm > 0.38 && now - this.lastBovTime > 0.45) {
+          this.lastBovTime = now;
+          this._playBovFlutter();
+        } else if ((this.profileId === 'muscle' || this.profileId === 'hypercar') && normRpm > 0.42 && now - this.lastCrackleTime > 0.3) {
+          this.lastCrackleTime = now;
+          this._playExhaustPop(this.profileId === 'hypercar' ? 1.4 : 0.9);
+        }
+      }
+      this.lastThrottle = throttle;
+
+      if (this.profileId === 'muscle') {
+        const base = (36 + normRpm * 135) * t;
+        n.subOsc.frequency.setTargetAtTime(base * 0.5, now, 0.03);
+        n.mainOsc.frequency.setTargetAtTime(base, now, 0.03);
+        n.detuneOsc.frequency.setTargetAtTime(base * 1.015, now, 0.03);
+        n.camLfo.frequency.setTargetAtTime(6.5 + normRpm * 24, now, 0.05);
+        n.camDepth.gain.setTargetAtTime(0.22 * (1 - normRpm * 0.65), now, 0.05);
+        n.lp.frequency.setTargetAtTime((240 + normRpm * 1100 + throttle * 450) * t, now, 0.04);
+        n.noiseBp.frequency.setTargetAtTime(140 + normRpm * 420, now, 0.05);
+        n.noiseGain.gain.setTargetAtTime(0.1 + throttle * 0.16, now, 0.04);
+      } else if (this.profileId === 'hypercar') {
+        const base = (88 + normRpm * 395) * t;
+        n.osc1.frequency.setTargetAtTime(base, now, 0.02);
+        n.osc2.frequency.setTargetAtTime(base * 1.5, now, 0.02);
+        n.osc3.frequency.setTargetAtTime(base * 2.0, now, 0.02);
+        n.bp.frequency.setTargetAtTime((480 + normRpm * 2200 + throttle * 500) * t, now, 0.03);
+        n.airBp.frequency.setTargetAtTime(1600 + normRpm * 3200, now, 0.04);
+        n.airGain.gain.setTargetAtTime(0.05 + normRpm * 0.14 + throttle * 0.08, now, 0.03);
+      } else if (this.profileId === 'jdm') {
+        const base = (55 + normRpm * 235) * t;
+        n.osc1.frequency.setTargetAtTime(base, now, 0.025);
+        n.osc2.frequency.setTargetAtTime(base * 1.98, now, 0.025);
+        n.mod.frequency.setTargetAtTime(base * 0.5, now, 0.03);
+        n.modGain.gain.setTargetAtTime(12 + normRpm * 45, now, 0.03);
+        n.lp.frequency.setTargetAtTime((420 + normRpm * 1900 + throttle * 600) * t, now, 0.03);
+        // Turbo spool
+        const boost = Math.max(0, normRpm * 0.7 + throttle * 0.5 - 0.2);
+        n.turboOsc.frequency.setTargetAtTime((1350 + boost * 2900) * t, now, 0.06);
+        n.turboGain.gain.setTargetAtTime(0.004 + boost * 0.055, now, 0.05);
+        n.hissGain.gain.setTargetAtTime(0.01 + boost * 0.045, now, 0.05);
+      } else if (this.profileId === 'electric') {
+        const freq = (135 + speedRatio * 1450 + normRpm * 380) * t;
+        n.osc1.frequency.setTargetAtTime(freq, now, 0.03);
+        n.osc2.frequency.setTargetAtTime(freq * 1.498, now, 0.03);
+        n.osc3.frequency.setTargetAtTime(freq * 2.0, now, 0.03);
+        n.bp.frequency.setTargetAtTime(360 + speedRatio * 1900, now, 0.04);
+        n.g2.gain.setTargetAtTime(0.08 + throttle * 0.18 + speedRatio * 0.1, now, 0.04);
+        n.g3.gain.setTargetAtTime(0.06 + speedRatio * 0.16, now, 0.04);
+        n.windBp.frequency.setTargetAtTime(700 + speedRatio * 2400, now, 0.05);
+        n.windGain.gain.setTargetAtTime(0.015 + speedRatio * 0.09, now, 0.05);
+      } else if (this.profileId === 'offroad') {
+        const base = (32 + normRpm * 92) * t;
+        n.bassOsc.frequency.setTargetAtTime(base, now, 0.03);
+        n.knockOsc.frequency.setTargetAtTime(11 + normRpm * 42, now, 0.03);
+        n.lp.frequency.setTargetAtTime((210 + normRpm * 620 + throttle * 320) * t, now, 0.04);
+        n.clatterBp.frequency.setTargetAtTime(720 + normRpm * 650, now, 0.04);
+        n.clatterAmp.gain.setTargetAtTime(0.14 + throttle * 0.16, now, 0.04);
+        n.turbo.frequency.setTargetAtTime((1100 + normRpm * 2100) * t, now, 0.06);
+        n.turboGain.gain.setTargetAtTime(0.008 + throttle * 0.045 * normRpm, now, 0.05);
+      } else {
+        // vintage inline-6
+        const base = (48 + normRpm * 165) * t;
+        n.osc1.frequency.setTargetAtTime(base, now, 0.03);
+        n.osc2.frequency.setTargetAtTime(base * 2.0, now, 0.03);
+        n.osc3.frequency.setTargetAtTime(base * 1.5, now, 0.03);
+        n.lfo.frequency.setTargetAtTime(9 + normRpm * 22, now, 0.05);
+        n.lp.frequency.setTargetAtTime((340 + normRpm * 950 + throttle * 300) * t, now, 0.04);
+      }
+    }
+
+    // --- One-Shot Sound Effects ---
+    _playStarter(profileId) {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const now = ctx.currentTime;
+
+      if (profileId === 'electric') {
+        // Futuristic power-on chord sweep
+        [330, 495, 660].forEach((f, idx) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(f * 0.7, now + idx * 0.04);
+          osc.frequency.exponentialRampToValueAtTime(f, now + 0.25 + idx * 0.04);
+          g.gain.setValueAtTime(0.001, now + idx * 0.04);
+          g.gain.linearRampToValueAtTime(0.12, now + 0.09 + idx * 0.04);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.48 + idx * 0.04);
+          osc.connect(g); g.connect(this.compressor);
+          osc.start(now + idx * 0.04);
+          osc.stop(now + 0.55 + idx * 0.04);
+        });
+        return;
+      }
+
+      // Starter crank pulses
+      const pulses = profileId === 'hypercar' ? 3 : 4;
+      const spacing = profileId === 'hypercar' ? 0.065 : (profileId === 'offroad' ? 0.11 : 0.085);
+      for (let i = 0; i < pulses; i++) {
+        const t = now + i * spacing;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        const baseF = profileId === 'hypercar' ? 220 : 120;
+        osc.frequency.setValueAtTime(baseF, t);
+        osc.frequency.linearRampToValueAtTime(baseF * 1.35, t + spacing * 0.65);
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.16, t + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, t + spacing * 0.85);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 650;
+        osc.connect(lp); lp.connect(g); g.connect(this.compressor);
+        osc.start(t);
+        osc.stop(t + spacing);
+      }
+    }
+
+    playGearShift(profileId) {
+      const ctx = this.ensureContext();
+      if (!ctx || !this.running) return;
+      const now = ctx.currentTime;
+
+      if (profileId === 'jdm') {
+        this._playBovFlutter();
+      } else if (profileId === 'hypercar' || profileId === 'muscle') {
+        this._playExhaustPop(profileId === 'hypercar' ? 1.2 : 0.85);
+      } else if (profileId === 'electric') {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(780, now + 0.08);
+        g.gain.setValueAtTime(0.06, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(g); g.connect(this.compressor);
+        osc.start(now); osc.stop(now + 0.13);
+      }
+    }
+
+    _playBovFlutter() {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // 4 rapid "stu-tu-tu-tu" chirps
+      for (let i = 0; i < 4; i++) {
+        const t = now + i * 0.065;
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(3200 - i * 320, t);
+        bp.Q.value = 6.5;
+        const g = ctx.createGain();
+        const peak = 0.22 * Math.pow(0.72, i);
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(peak, t + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+        src.connect(bp); bp.connect(g); g.connect(this.compressor);
+        src.start(t); src.stop(t + 0.065);
+      }
+    }
+
+    _playExhaustPop(intensity = 1.0) {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const count = 2 + Math.floor(Math.random() * 2);
+      for (let i = 0; i < count; i++) {
+        const t = now + i * (0.055 + Math.random() * 0.05);
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(950 * intensity, t);
+        lp.frequency.exponentialRampToValueAtTime(140, t + 0.07);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.28, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+        src.connect(lp); lp.connect(g); g.connect(this.compressor);
+        src.start(t); src.stop(t + 0.085);
+      }
+    }
+
+    playHorn(profileId) {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+
+      const makeTone = (freq, type, start, dur, vol, slideTo) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 2400;
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, start);
+        if (slideTo) {
+          osc.frequency.exponentialRampToValueAtTime(slideTo, start + dur * 0.7);
+        }
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.linearRampToValueAtTime(vol, start + 0.02);
+        g.gain.setValueAtTime(vol, start + dur - 0.05);
+        g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+        osc.connect(lp); lp.connect(g); g.connect(this.compressor);
+        osc.start(start); osc.stop(start + dur + 0.02);
+      };
+
+      if (profileId === 'muscle') {
+        makeTone(277, 'sawtooth', now, 0.36, 0.16);
+        makeTone(349, 'sawtooth', now, 0.36, 0.16);
+      } else if (profileId === 'hypercar') {
+        // Quick F1 pit alert double-beep
+        makeTone(880, 'square', now, 0.1, 0.1);
+        makeTone(1175, 'square', now + 0.13, 0.16, 0.1);
+      } else if (profileId === 'jdm') {
+        makeTone(420, 'sawtooth', now, 0.25, 0.14);
+        makeTone(525, 'sawtooth', now, 0.25, 0.14);
+      } else if (profileId === 'electric') {
+        makeTone(523.25, 'sine', now, 0.32, 0.14);
+        makeTone(659.25, 'sine', now + 0.04, 0.32, 0.12);
+        makeTone(783.99, 'triangle', now + 0.08, 0.32, 0.09);
+      } else if (profileId === 'offroad') {
+        // Deep dual rig air horn
+        makeTone(165, 'sawtooth', now, 0.55, 0.2);
+        makeTone(207, 'sawtooth', now, 0.55, 0.18);
+      } else {
+        // Vintage "Ah-oo-ga" brass horn
+        makeTone(320, 'sawtooth', now, 0.13, 0.15, 480);
+        makeTone(480, 'sawtooth', now + 0.14, 0.24, 0.16, 360);
+      }
+    }
+  }
+
+  // =========================================================================
+  // 3. PROCEDURAL CANVAS RENDERER (Zero external images)
+  // =========================================================================
+  class CarCanvasRenderer {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext('2d');
+      this.particles = [];
+      this.roadOffset = 0;
+      this.wheelAngle = 0;
+      this.time = 0;
+      this.squat = 0; // positive = accelerating, negative = braking
+    }
+
+    resize() {
+      const rect = this.canvas.getBoundingClientRect();
+      const dpr = Math.min(global.devicePixelRatio || 1, 2);
+      const w = Math.max(320, Math.floor(rect.width * dpr));
+      const h = Math.max(220, Math.floor(rect.height * dpr));
+      if (this.canvas.width !== w || this.canvas.height !== h) {
+        this.canvas.width = w;
+        this.canvas.height = h;
+      }
+    }
+
+    spawnExhaust(car, paint, rpmRatio, throttle, braking, dt) {
+      // Limit particle count
+      if (this.particles.length > 140) {
+        this.particles.splice(0, this.particles.length - 140);
+      }
+      const rate = car.id === 'electric'
+        ? (throttle > 0.2 ? 0.03 : 0.09)
+        : (throttle > 0.5 ? 0.025 : 0.08);
+      this._spawnAcc = (this._spawnAcc || 0) + dt;
+      if (this._spawnAcc < rate) return;
+      this._spawnAcc = 0;
+
+      if (car.id === 'electric') {
+        this.particles.push({
+          kind: 'plasma',
+          x: -205,
+          y: -16,
+          vx: -260 - rpmRatio * 340,
+          vy: (Math.random() - 0.5) * 18,
+          life: 0,
+          maxLife: 0.45,
+          size: 5 + throttle * 6,
+          color: car.accent
+        });
+      } else if (car.id === 'offroad') {
+        // Exhaust stack/tailpipe smoke + tire dust
+        this.particles.push({
+          kind: 'smoke',
+          x: -205,
+          y: -30,
+          vx: -170 - rpmRatio * 200,
+          vy: -25 - Math.random() * 35,
+          life: 0,
+          maxLife: 0.85,
+          size: 8 + throttle * 10,
+          color: throttle > 0.6 ? 'rgba(55,55,55,0.65)' : 'rgba(140,130,115,0.45)'
+        });
+        if (rpmRatio > 0.25) {
+          this.particles.push({
+            kind: 'dust',
+            x: -135,
+            y: 0,
+            vx: -190 - rpmRatio * 220,
+            vy: -10 - Math.random() * 28,
+            life: 0,
+            maxLife: 0.65,
+            size: 10 + Math.random() * 10,
+            color: 'rgba(194,155,105,0.48)'
+          });
+        }
+      } else {
+        const hotFlame = (car.id === 'hypercar' || car.id === 'muscle' || car.id === 'jdm') &&
+          (rpmRatio > 0.72 || (throttle > 0.75 && rpmRatio > 0.45));
+        this.particles.push({
+          kind: hotFlame ? 'flame' : 'smoke',
+          x: car.id === 'hypercar' ? -198 : -202,
+          y: car.id === 'hypercar' ? -24 : -18,
+          vx: -180 - rpmRatio * 280,
+          vy: (Math.random() - 0.5) * 16 - (hotFlame ? 0 : 12),
+          life: 0,
+          maxLife: hotFlame ? 0.22 : 0.75,
+          size: hotFlame ? (8 + Math.random() * 8) : (6 + rpmRatio * 7),
+          color: hotFlame
+            ? (car.id === 'hypercar' ? '#38bdf8' : '#fb923c')
+            : 'rgba(200,210,225,0.32)'
+        });
+      }
+      void paint;
+      void braking;
+    }
+
+    render(state, dt) {
+      this.resize();
+      const ctx = this.ctx;
+      const w = this.canvas.width;
+      const h = this.canvas.height;
+      const car = state.car;
+      const speedNorm = state.speed / Math.max(1, car.maxSpeed);
+      const rpmRatio = state.rpm / car.redlineRpm;
+
+      this.time += dt;
+      const scrollPx = (state.running ? (45 + speedNorm * 620) : 0) * dt;
+      this.roadOffset = (this.roadOffset + scrollPx) % 200;
+      this.wheelAngle += (state.running ? (2.2 + speedNorm * 28) : 0) * dt;
+
+      const targetSquat = state.braking ? -1.0 : (state.throttle > 0.1 && state.running ? state.throttle * 0.9 : 0);
+      this.squat += (targetSquat - this.squat) * Math.min(1, dt * 8);
+
+      ctx.clearRect(0, 0, w, h);
+
+      // 1. Background scene
+      const roadY = h * 0.74;
+      this._drawScene(ctx, w, h, roadY, car, speedNorm);
+
+      // 2. Transform to car space
+      const scale = Math.min(w / 620, h / 340) * 1.05;
+      const cx = w * 0.52;
+      const groundY = roadY + 12 * scale;
+      const engineShake = state.running
+        ? Math.sin(this.time * (car.id === 'muscle' ? 42 : 70)) * (0.6 + rpmRatio * 1.2)
+        : 0;
+
+      if (state.running) {
+        this.spawnExhaust(car, state.paint, rpmRatio, state.throttle, state.braking, dt);
+      }
+
+      ctx.save();
+      ctx.translate(cx, groundY);
+      ctx.scale(scale, scale);
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 215, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // JDM/EV underglow
+      if (state.lights && (car.id === 'jdm' || car.id === 'electric' || car.id === 'hypercar')) {
+        const glowGrad = ctx.createRadialGradient(0, 2, 10, 0, 2, 185);
+        glowGrad.addColorStop(0, car.accent + '88');
+        glowGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glowGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 190, 18, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw exhaust particles behind/near tailpipe
+      this._updateAndDrawParticles(ctx, dt);
+
+      // Apply suspension squat & engine vibration
+      ctx.translate(0, engineShake - this.squat * 2.5);
+      ctx.rotate(-this.squat * 0.018);
+
+      // Draw the selected car style
+      this._drawCarBody(ctx, car, state.paint, state.lights, state.braking, rpmRatio);
+
+      ctx.restore();
+    }
+
+    _updateAndDrawParticles(ctx, dt) {
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const p = this.particles[i];
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          this.particles.splice(i, 1);
+          continue;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        const alpha = 1 - p.life / p.maxLife;
+        const r = p.size * (p.kind === 'flame' ? (1 - p.life / p.maxLife * 0.5) : (1 + p.life * 2.2));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        if (p.kind === 'flame') {
+          const grad = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, r);
+          grad.addColorStop(0, '#ffffff');
+          grad.addColorStop(0.4, p.color);
+          grad.addColorStop(1, 'rgba(255,80,0,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (p.kind === 'plasma') {
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y, r * 0.55, r * 1.15, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    _drawScene(ctx, w, h, roadY, car, speedNorm) {
+      const sky = ctx.createLinearGradient(0, 0, 0, roadY);
+      if (car.scene === 'sunset_highway') {
+        sky.addColorStop(0, '#1e112a');
+        sky.addColorStop(0.55, '#7c2d12');
+        sky.addColorStop(1, '#f97316');
+      } else if (car.scene === 'race_circuit') {
+        sky.addColorStop(0, '#070b14');
+        sky.addColorStop(0.6, '#0f172a');
+        sky.addColorStop(1, '#1e293b');
+      } else if (car.scene === 'neon_expressway') {
+        sky.addColorStop(0, '#090514');
+        sky.addColorStop(0.6, '#1e1038');
+        sky.addColorStop(1, '#4c1d95');
+      } else if (car.scene === 'cyber_grid') {
+        sky.addColorStop(0, '#020617');
+        sky.addColorStop(0.7, '#082f49');
+        sky.addColorStop(1, '#0e7490');
+      } else if (car.scene === 'canyon_trail') {
+        sky.addColorStop(0, '#1c1917');
+        sky.addColorStop(0.5, '#78350f');
+        sky.addColorStop(1, '#d97706');
+      } else {
+        // coastal_road
+        sky.addColorStop(0, '#0f172a');
+        sky.addColorStop(0.55, '#1d4ed8');
+        sky.addColorStop(1, '#60a5fa');
+      }
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, roadY);
+
+      // Sun / Moon / Horizon feature
+      if (car.scene === 'sunset_highway' || car.scene === 'canyon_trail') {
+        ctx.fillStyle = 'rgba(253, 224, 71, 0.25)';
+        ctx.beginPath();
+        ctx.arc(w * 0.78, roadY * 0.62, h * 0.17, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (car.scene === 'neon_expressway') {
+        // Distant neon skyline silhouettes
+        ctx.fillStyle = 'rgba(12, 8, 28, 0.85)';
+        const shift = (this.roadOffset * 0.25) % 160;
+        for (let x = -160; x < w + 160; x += 80) {
+          const bh = 55 + ((Math.abs(x * 17) % 75));
+          ctx.fillRect(x - shift, roadY - bh, 64, bh);
+          ctx.fillStyle = 'rgba(236, 72, 153, 0.35)';
+          ctx.fillRect(x - shift + 10, roadY - bh + 12, 10, 6);
+          ctx.fillRect(x - shift + 32, roadY - bh + 28, 10, 6);
+          ctx.fillStyle = 'rgba(12, 8, 28, 0.85)';
+        }
+      } else if (car.scene === 'cyber_grid') {
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.16)';
+        ctx.lineWidth = 1;
+        const gShift = (this.roadOffset * 0.5) % 60;
+        for (let x = -60; x < w + 60; x += 60) {
+          ctx.beginPath();
+          ctx.moveTo(x - gShift, roadY);
+          ctx.lineTo(w * 0.5 + (x - gShift - w * 0.5) * 0.35, 0);
+          ctx.stroke();
+        }
+      } else if (car.scene === 'race_circuit') {
+        // Track grandstands / floodlight poles
+        const shift = (this.roadOffset * 0.45) % 240;
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        for (let x = -240; x < w + 240; x += 240) {
+          ctx.fillRect(x - shift, roadY - 95, 6, 95);
+          ctx.fillStyle = 'rgba(224,242,254,0.45)';
+          ctx.fillRect(x - shift - 12, roadY - 98, 30, 8);
+          ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        }
+      }
+
+      // Road surface
+      const roadGrad = ctx.createLinearGradient(0, roadY, 0, h);
+      if (car.scene === 'canyon_trail') {
+        roadGrad.addColorStop(0, '#574331');
+        roadGrad.addColorStop(1, '#291e14');
+      } else {
+        roadGrad.addColorStop(0, '#1e293b');
+        roadGrad.addColorStop(1, '#090d16');
+      }
+      ctx.fillStyle = roadGrad;
+      ctx.fillRect(0, roadY, w, h - roadY);
+
+      // Curb / Horizon trim
+      ctx.fillStyle = car.scene === 'race_circuit' ? '#dc2626' : car.accent + '66';
+      ctx.fillRect(0, roadY, w, 4);
+      if (car.scene === 'race_circuit') {
+        const curbShift = this.roadOffset % 60;
+        ctx.fillStyle = '#f8fafc';
+        for (let x = -60; x < w + 60; x += 60) {
+          ctx.fillRect(x - curbShift, roadY, 30, 4);
+        }
+      }
+
+      // Scrolling dashed lane lines
+      const dashY = roadY + (h - roadY) * 0.45;
+      ctx.fillStyle = car.scene === 'canyon_trail' ? 'rgba(255,230,190,0.22)' : 'rgba(255,255,255,0.35)';
+      const dashLen = 65 + speedNorm * 45;
+      for (let x = -200; x < w + 200; x += 200) {
+        ctx.fillRect(x - this.roadOffset, dashY, dashLen, 5);
+      }
+    }
+
+    _drawWheel(ctx, x, y, radius, style, accent) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(this.wheelAngle);
+
+      // Tire
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tire sidewall / knobby treads for offroad
+      if (style === 'offroad') {
+        ctx.fillStyle = '#1f2937';
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          ctx.save();
+          ctx.rotate(a);
+          ctx.fillRect(-4, -radius - 2, 8, 5);
+          ctx.restore();
+        }
+      } else if (style === 'vintage') {
+        // Whitewall ring
+        ctx.strokeStyle = '#f5f5f4';
+        ctx.lineWidth = radius * 0.18;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.74, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Rim outer
+      const rimR = radius * 0.62;
+      ctx.fillStyle = style === 'jdm' ? '#eab308' : (style === 'electric' ? '#1e293b' : '#cbd5e1');
+      ctx.beginPath();
+      ctx.arc(0, 0, rimR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rim inner cutout
+      ctx.fillStyle = style === 'electric' ? '#0f172a' : '#1e293b';
+      ctx.beginPath();
+      ctx.arc(0, 0, rimR * 0.78, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Spokes
+      const spokes = style === 'vintage' ? 12 : (style === 'hypercar' ? 8 : (style === 'jdm' ? 6 : 5));
+      ctx.strokeStyle = style === 'jdm' ? '#facc15' : (style === 'electric' ? accent : '#e2e8f0');
+      ctx.lineWidth = style === 'vintage' ? 1.5 : (style === 'muscle' ? 5 : 3);
+      for (let i = 0; i < spokes; i++) {
+        const a = (i / spokes) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * rimR * 0.85, Math.sin(a) * rimR * 0.85);
+        ctx.stroke();
+      }
+
+      // Center cap
+      ctx.fillStyle = style === 'hypercar' ? '#ef4444' : '#94a3b8';
+      ctx.beginPath();
+      ctx.arc(0, 0, rimR * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    _drawHeadlightBeam(ctx, x, y, color) {
+      ctx.save();
+      const grad = ctx.createLinearGradient(x, y, x + 230, y + 20);
+      grad.addColorStop(0, color);
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(x, y - 4);
+      ctx.lineTo(x + 230, y - 34);
+      ctx.lineTo(x + 230, y + 48);
+      ctx.lineTo(x, y + 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    _drawCarBody(ctx, car, paint, lights, braking, rpmRatio) {
+      const id = car.id;
+      const brakeGlow = braking ? '#ff1e1e' : (lights ? '#b91c1c' : '#7f1d1d');
+
+      if (id === 'muscle') {
+        // 1970 V8 Muscle Coupe
+        // Exhaust tip
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(-198, -22, 18, 7);
+        // Body silhouette
+        ctx.fillStyle = paint;
+        ctx.beginPath();
+        ctx.moveTo(-190, -20);
+        ctx.lineTo(-185, -62);
+        ctx.lineTo(-175, -72); // Ducktail spoiler
+        ctx.lineTo(-162, -62);
+        ctx.lineTo(-92, -64);
+        ctx.lineTo(-55, -98);
+        ctx.lineTo(42, -98);
+        ctx.lineTo(78, -64);
+        ctx.lineTo(175, -58);
+        ctx.lineTo(188, -38);
+        ctx.lineTo(184, -18);
+        ctx.closePath();
+        ctx.fill();
+
+        // Supercharger hood blower scoop
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(92, -73, 44, 13);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(132, -71, 6, 9);
+
+        // Racing stripe
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.fillRect(-170, -48, 345, 7);
+
+        // Windows
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.moveTo(-80, -64);
+        ctx.lineTo(-48, -91);
+        ctx.lineTo(36, -91);
+        ctx.lineTo(66, -64);
+        ctx.closePath();
+        ctx.fill();
+
+        // Chrome bumpers
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(-195, -34, 14, 13);
+        ctx.fillRect(182, -36, 14, 14);
+
+        // Lights
+        ctx.fillStyle = brakeGlow;
+        ctx.fillRect(-187, -54, 7, 15);
+        ctx.fillStyle = lights ? '#fef08a' : '#cbd5e1';
+        ctx.fillRect(178, -53, 8, 12);
+        if (lights) this._drawHeadlightBeam(ctx, 186, -47, 'rgba(254, 240, 138, 0.42)');
+
+        this._drawWheel(ctx, -118, -22, 34, 'muscle', car.accent);
+        this._drawWheel(ctx, 118, -22, 32, 'muscle', car.accent);
+
+      } else if (id === 'hypercar') {
+        // Low Aero V10 Hypercar
+        // Rear swan-neck GT wing
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-172, -88, 10, 32);
+        ctx.fillStyle = paint;
+        ctx.beginPath();
+        ctx.moveTo(-198, -94);
+        ctx.lineTo(-142, -88);
+        ctx.lineTo(-148, -82);
+        ctx.lineTo(-200, -86);
+        ctx.closePath();
+        ctx.fill();
+
+        // Wedge chassis
+        ctx.fillStyle = paint;
+        ctx.beginPath();
+        ctx.moveTo(-192, -24);
+        ctx.lineTo(-184, -56);
+        ctx.lineTo(-110, -62);
+        ctx.lineTo(-60, -90);
+        ctx.lineTo(35, -88);
+        ctx.lineTo(95, -54);
+        ctx.lineTo(192, -32);
+        ctx.lineTo(198, -16);
+        ctx.lineTo(-192, -16);
+        ctx.closePath();
+        ctx.fill();
+
+        // Carbon splitter & side intake
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(150, -18, 52, 6);
+        ctx.beginPath();
+        ctx.moveTo(-75, -52);
+        ctx.lineTo(-30, -52);
+        ctx.lineTo(-42, -26);
+        ctx.lineTo(-82, -26);
+        ctx.closePath();
+        ctx.fill();
+
+        // Teardrop canopy glass
+        ctx.fillStyle = '#020617';
+        ctx.beginPath();
+        ctx.moveTo(-62, -62);
+        ctx.lineTo(-40, -83);
+        ctx.lineTo(28, -82);
+        ctx.lineTo(74, -56);
+        ctx.closePath();
+        ctx.fill();
+
+        // Exhaust
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(-196, -28, 12, 8);
+
+        // LED Blade lights
+        ctx.fillStyle = brakeGlow;
+        ctx.fillRect(-188, -48, 14, 5);
+        ctx.fillStyle = lights ? '#e0f2fe' : '#94a3b8';
+        ctx.beginPath();
+        ctx.moveTo(155, -40);
+        ctx.lineTo(188, -32);
+        ctx.lineTo(182, -28);
+        ctx.closePath();
+        ctx.fill();
+        if (lights) this._drawHeadlightBeam(ctx, 188, -33, 'rgba(186, 230, 253, 0.5)');
+
+        this._drawWheel(ctx, -118, -22, 33, 'hypercar', car.accent);
+        this._drawWheel(ctx, 122, -22, 33, 'hypercar', car.accent);
+
+      } else if (id === 'jdm') {
+        // 90s JDM Turbo Drift Coupe
+        // Big JDM Wing
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(-165, -86, 8, 26);
+        ctx.fillStyle = paint;
+        ctx.fillRect(-192, -90, 44, 7);
+
+        // Sleek Fastback Body
+        ctx.fillStyle = paint;
+        ctx.beginPath();
+        ctx.moveTo(-188, -20);
+        ctx.lineTo(-182, -60);
+        ctx.lineTo(-96, -65);
+        ctx.lineTo(-44, -95);
+        ctx.lineTo(38, -94);
+        ctx.lineTo(84, -62);
+        ctx.lineTo(184, -50);
+        ctx.lineTo(190, -20);
+        ctx.closePath();
+        ctx.fill();
+
+        // Side skirt & intercooler grille
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-95, -22, 190, 7);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(172, -32, 16, 10); // Front mount intercooler peek
+
+        // Glass
+        ctx.fillStyle = '#090d16';
+        ctx.beginPath();
+        ctx.moveTo(-82, -64);
+        ctx.lineTo(-38, -88);
+        ctx.lineTo(32, -88);
+        ctx.lineTo(72, -62);
+        ctx.closePath();
+        ctx.fill();
+
+        // Burnt titanium exhaust
+        ctx.fillStyle = '#a855f7';
+        ctx.fillRect(-196, -24, 14, 9);
+
+        // Amber / pop-up style lights
+        ctx.fillStyle = brakeGlow;
+        ctx.fillRect(-185, -52, 10, 10);
+        ctx.fillStyle = lights ? '#fde047' : '#f59e0b';
+        ctx.fillRect(172, -48, 14, 7);
+        if (lights) this._drawHeadlightBeam(ctx, 186, -45, 'rgba(253, 224, 71, 0.45)');
+
+        this._drawWheel(ctx, -116, -22, 32, 'jdm', car.accent);
+        this._drawWheel(ctx, 118, -22, 32, 'jdm', car.accent);
+
+      } else if (id === 'electric') {
+        // Futuristic Cyber EV
+        ctx.fillStyle = paint;
+        ctx.beginPath();
+        ctx.moveTo(-190, -24);
+        ctx.lineTo(-186, -58);
+        ctx.lineTo(-70, -96);
+        ctx.lineTo(48, -96);
+        ctx.lineTo(188, -46);
+        ctx.lineTo(194, -20);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glass panoramic roof
+        ctx.fillStyle = '#020617';
+        ctx.beginPath();
+        ctx.moveTo(-140, -64);
+        ctx.lineTo(-66, -90);
+        ctx.lineTo(44, -90);
+        ctx.lineTo(106, -62);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glowing energy core strip along side
+        ctx.fillStyle = car.accent;
+        ctx.globalAlpha = 0.55 + rpmRatio * 0.45;
+        ctx.fillRect(-75, -28, 155, 4);
+        ctx.globalAlpha = 1;
+
+        // Full-width cyber lightbars
+        ctx.fillStyle = braking ? '#ff1e1e' : '#f43f5e';
+        ctx.fillRect(-190, -56, 12, 6);
+        ctx.fillStyle = lights ? '#67e8f9' : '#0891b2';
+        ctx.fillRect(176, -46, 16, 5);
+        if (lights) this._drawHeadlightBeam(ctx, 192, -44, 'rgba(103, 232, 249, 0.5)');
+
+        this._drawWheel(ctx, -118, -22, 34, 'electric', car.accent);
+        this._drawWheel(ctx, 120, -22, 34, 'electric', car.accent);
+
+      } else if (id === 'offroad') {
+        // Lifted 4x4 Baja Truck
+        // Suspension struts visible!
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(-120, -55); ctx.lineTo(-120, -28);
+        ctx.moveTo(122, -55); ctx.lineTo(122, -28);
+        ctx.stroke();
+
+        // Roll cage & spare tire in truck bed
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(-175, -78);
+        ctx.lineTo(-115, -118);
+        ctx.lineTo(-48, -118);
+        ctx.stroke();
+
+        // Truck body
+        ctx.fillStyle = paint;
+        ctx.beginPath();
+        ctx.moveTo(-190, -45);
+        ctx.lineTo(-188, -82);
+        ctx.lineTo(-55, -82);
+        ctx.lineTo(-45, -124);
+        ctx.lineTo(68, -124);
+        ctx.lineTo(96, -84);
+        ctx.lineTo(186, -80);
+        ctx.lineTo(192, -45);
+        ctx.closePath();
+        ctx.fill();
+
+        // Windows
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-36, -116, 46, 30);
+        ctx.beginPath();
+        ctx.moveTo(18, -116);
+        ctx.lineTo(62, -116);
+        ctx.lineTo(84, -86);
+        ctx.lineTo(18, -86);
+        ctx.closePath();
+        ctx.fill();
+
+        // Roof LED bar
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(42, -132, 22, 8);
+        ctx.fillStyle = lights ? '#fef08a' : '#64748b';
+        ctx.fillRect(60, -130, 5, 5);
+
+        // Bull bar bumper
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(184, -76, 14, 30);
+
+        // Tail & headlights
+        ctx.fillStyle = brakeGlow;
+        ctx.fillRect(-190, -76, 8, 18);
+        ctx.fillStyle = lights ? '#fef08a' : '#cbd5e1';
+        ctx.fillRect(180, -74, 9, 12);
+        if (lights) {
+          this._drawHeadlightBeam(ctx, 189, -68, 'rgba(254, 240, 138, 0.45)');
+          this._drawHeadlightBeam(ctx, 64, -127, 'rgba(255, 255, 255, 0.25)');
+        }
+
+        this._drawWheel(ctx, -120, -28, 42, 'offroad', car.accent);
+        this._drawWheel(ctx, 122, -28, 42, 'offroad', car.accent);
+
+      } else {
+        // Vintage 1958 Roadster
+        // Tan leather seat headrest
+        ctx.fillStyle = '#b45309';
+        ctx.beginPath();
+        ctx.arc(-18, -76, 13, Math.PI, 0);
+        ctx.fill();
+
+        // Curvy roadster body
+        ctx.fillStyle = paint;
+        ctx.beginPath();
+        ctx.moveTo(-185, -24);
+        ctx.quadraticCurveTo(-188, -62, -142, -64);
+        ctx.lineTo(-55, -62);
+        ctx.quadraticCurveTo(-20, -56, 36, -62);
+        ctx.lineTo(145, -66);
+        ctx.quadraticCurveTo(188, -62, 186, -24);
+        ctx.closePath();
+        ctx.fill();
+
+        // Chrome windshield frame
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(46, -62);
+        ctx.lineTo(30, -90);
+        ctx.stroke();
+
+        // Chrome side trim & bumpers
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(-140, -45, 280, 4);
+        ctx.beginPath();
+        ctx.arc(-187, -30, 8, 0, Math.PI * 2);
+        ctx.arc(187, -30, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Exhaust
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(-198, -23, 16, 5);
+
+        // Round vintage lamps
+        ctx.fillStyle = brakeGlow;
+        ctx.beginPath();
+        ctx.arc(-180, -48, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = lights ? '#fde68a' : '#e2e8f0';
+        ctx.beginPath();
+        ctx.arc(178, -48, 9, 0, Math.PI * 2);
+        ctx.fill();
+        if (lights) this._drawHeadlightBeam(ctx, 186, -48, 'rgba(253, 230, 138, 0.4)');
+
+        this._drawWheel(ctx, -116, -22, 32, 'vintage', car.accent);
+        this._drawWheel(ctx, 118, -22, 32, 'vintage', car.accent);
+      }
+    }
+  }
+
+  // =========================================================================
+  // 4. UI & INTERACTIVE CONTROLLER
+  // =========================================================================
+  const STYLES = `
+    #car-studio-app {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: #07090f;
+      color: #f1f5f9;
+      min-height: 100vh;
+      box-sizing: border-box;
+      padding: 18px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    #car-studio-app *, #car-studio-app *::before, #car-studio-app *::after {
+      box-sizing: border-box;
+    }
+    .cs-shell {
+      width: 100%;
+      max-width: 1080px;
+      background: #0f1422;
+      border: 1px solid rgba(255,255,255,0.09);
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+    }
+    .cs-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 20px;
+      background: rgba(255,255,255,0.03);
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+    }
+    .cs-title-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .cs-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--cs-accent, #ff4d2e);
+      box-shadow: 0 0 12px var(--cs-accent, #ff4d2e);
+      transition: background 0.25s, box-shadow 0.25s;
+    }
+    .cs-title {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+      margin: 0;
+    }
+    .cs-subtitle {
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .cs-header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .cs-pill {
+      font-size: 11px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.06);
+      color: #cbd5e1;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    .cs-stage {
+      position: relative;
+      width: 100%;
+      height: 320px;
+      background: #05070c;
+    }
+    .cs-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .cs-hud-top {
+      position: absolute;
+      top: 12px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+      gap: 12px;
+    }
+    .cs-car-banner {
+      background: rgba(7, 10, 18, 0.72);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.1);
+      padding: 8px 13px;
+      border-radius: 12px;
+    }
+    .cs-car-banner h2 {
+      margin: 0;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .cs-badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--cs-accent, #ff4d2e);
+      color: #05070c;
+      text-transform: uppercase;
+    }
+    .cs-car-banner p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .cs-telemetry {
+      display: flex;
+      gap: 8px;
+      background: rgba(7, 10, 18, 0.75);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.1);
+      padding: 8px 14px;
+      border-radius: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .cs-stat {
+      text-align: right;
+      min-width: 62px;
+    }
+    .cs-stat-val {
+      font-size: 19px;
+      font-weight: 700;
+      line-height: 1.1;
+      color: #f8fafc;
+    }
+    .cs-stat-lbl {
+      font-size: 10px;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+    .cs-rpm-bar-wrap {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 5px;
+      background: rgba(255,255,255,0.08);
+    }
+    .cs-rpm-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--cs-accent, #22d3ee), #facc15 75%, #ef4444 95%);
+      transition: width 0.04s linear;
+    }
+    .cs-body {
+      padding: 16px 20px 20px;
+      display: grid;
+      gap: 16px;
+    }
+    .cs-section-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: #94a3b8;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .cs-car-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 9px;
+    }
+    .cs-car-card {
+      background: rgba(255,255,255,0.035);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 11px;
+      padding: 10px 12px;
+      color: #e2e8f0;
+      cursor: pointer;
+      text-align: left;
+      transition: transform 0.14s, border-color 0.2s, background 0.2s;
+    }
+    .cs-car-card:hover {
+      background: rgba(255,255,255,0.07);
+      transform: translateY(-1px);
+    }
+    .cs-car-card.active {
+      border-color: var(--cs-accent, #ff4d2e);
+      background: rgba(255,255,255,0.09);
+      box-shadow: 0 0 0 1px var(--cs-accent, #ff4d2e) inset;
+    }
+    .cs-card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .cs-card-sub {
+      font-size: 11px;
+      color: #94a3b8;
+      margin-top: 3px;
+    }
+    .cs-controls-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 780px) {
+      .cs-controls-grid { grid-template-columns: 1fr; }
+      .cs-stage { height: 260px; }
+    }
+    .cs-panel {
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 12px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .cs-btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .cs-btn {
+      appearance: none;
+      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.06);
+      color: #f8fafc;
+      font-weight: 600;
+      font-size: 13px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      user-select: none;
+      touch-action: manipulation;
+      transition: background 0.15s, transform 0.08s, border-color 0.2s;
+    }
+    .cs-btn:hover { background: rgba(255,255,255,0.12); }
+    .cs-btn:active, .cs-btn.pressed { transform: scale(0.97); }
+    .cs-btn-primary {
+      background: var(--cs-accent, #ff4d2e);
+      color: #05070c;
+      border-color: transparent;
+      font-weight: 700;
+    }
+    .cs-btn-primary:hover { filter: brightness(1.08); background: var(--cs-accent, #ff4d2e); }
+    .cs-btn-gas {
+      flex: 1;
+      min-width: 130px;
+      background: linear-gradient(135deg, #16a34a, #22c55e);
+      color: #052e16;
+      border-color: transparent;
+      font-weight: 800;
+    }
+    .cs-btn-gas:hover { background: linear-gradient(135deg, #22c55e, #4ade80); }
+    .cs-btn-brake {
+      background: rgba(239, 68, 68, 0.22);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #fecaca;
+    }
+    .cs-btn-toggle.on {
+      border-color: #fde047;
+      background: rgba(250, 204, 21, 0.18);
+      color: #fef08a;
+    }
+    .cs-field {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    .cs-field select, .cs-field input[type="range"] {
+      flex: 1;
+      max-width: 240px;
+    }
+    .cs-select {
+      background: #0a0e1a;
+      color: #f8fafc;
+      border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+    .cs-swatches {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cs-swatch {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.25);
+      cursor: pointer;
+      padding: 0;
+    }
+    .cs-swatch.active {
+      border-color: #ffffff;
+      transform: scale(1.15);
+      box-shadow: 0 0 0 2px var(--cs-accent, #ff4d2e);
+    }
+    .cs-color-input {
+      width: 28px;
+      height: 24px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      padding: 0;
+    }
+  `;
+
+  class CarStudioApp {
+    constructor() {
+      this.audio = new ProceduralAudioEngine();
+      this.state = {
+        car: CARS[0],
+        soundMode: 'auto', // 'auto' matches selected car, or any car id
+        paint: CARS[0].defaultPaint,
+        running: false,
+        lights: true,
+        throttle: 0,
+        manualThrottle: 0,
+        braking: false,
+        rpm: 0,
+        speed: 0,
+        gear: 1
+      };
+      this.keys = Object.create(null);
+      this.rafId = null;
+      this.lastFrame = 0;
+      this.rootEl = null;
+      this.renderer = null;
+    }
+
+    get activeSoundId() {
+      return this.state.soundMode === 'auto' ? this.state.car.id : this.state.soundMode;
+    }
+
+    mount(target) {
+      this.destroy();
+
+      if (!document.getElementById('car-studio-styles')) {
+        const styleEl = document.createElement('style');
+        styleEl.id = 'car-studio-styles';
+        styleEl.textContent = STYLES;
+        document.head.appendChild(styleEl);
+      }
+
+      const mountTarget = target || document.getElementById('car-studio-root') || document.body;
+      const app = document.createElement('div');
+      app.id = 'car-studio-app';
+      app.style.setProperty('--cs-accent', this.state.car.accent);
+
+      app.innerHTML = `
+        <div class="cs-shell">
+          <div class="cs-header">
+            <div class="cs-title-group">
+              <span class="cs-dot"></span>
+              <div>
+                <h1 class="cs-title">Car & Sound Studio</h1>
+                <div class="cs-subtitle">100% Procedural Canvas Styles & Web Audio Synthesis</div>
+              </div>
+            </div>
+            <div class="cs-header-right">
+              <span class="cs-pill">Keys: 1-6 Switch Car · W/Space Gas · S Brake · H Horn · L Lights</span>
+            </div>
+          </div>
+
+          <div class="cs-stage">
+            <canvas class="cs-canvas"></canvas>
+            <div class="cs-hud-top">
+              <div class="cs-car-banner">
+                <h2>
+                  <span data-el="car-name"></span>
+                  <span class="cs-badge" data-el="car-badge"></span>
+                </h2>
+                <p data-el="car-sub"></p>
+              </div>
+              <div class="cs-telemetry">
+                <div class="cs-stat">
+                  <div class="cs-stat-val" data-el="gear">N</div>
+                  <div class="cs-stat-lbl">Gear</div>
+                </div>
+                <div class="cs-stat">
+                  <div class="cs-stat-val" data-el="rpm">0</div>
+                  <div class="cs-stat-lbl">RPM</div>
+                </div>
+                <div class="cs-stat">
+                  <div class="cs-stat-val" data-el="speed">0</div>
+                  <div class="cs-stat-lbl">km/h</div>
+                </div>
+              </div>
+            </div>
+            <div class="cs-rpm-bar-wrap"><div class="cs-rpm-bar" data-el="rpm-bar"></div></div>
+          </div>
+
+          <div class="cs-body">
+            <div>
+              <div class="cs-section-label">
+                <span>Select Car (Each has Unique Style & Sound)</span>
+                <span data-el="car-specs"></span>
+              </div>
+              <div class="cs-car-grid" data-el="car-grid"></div>
+            </div>
+
+            <div class="cs-controls-grid">
+              <div class="cs-panel">
+                <div class="cs-section-label"><span>Drive & Exhaust Controls</span></div>
+                <div class="cs-btn-row">
+                  <button type="button" class="cs-btn cs-btn-primary" data-action="ignition">Start Engine</button>
+                  <button type="button" class="cs-btn cs-btn-gas" data-action="gas">Hold Gas (Rev)</button>
+                  <button type="button" class="cs-btn cs-btn-brake" data-action="brake">Brake</button>
+                  <button type="button" class="cs-btn" data-action="horn">Horn</button>
+                  <button type="button" class="cs-btn cs-btn-toggle on" data-action="lights">Lights</button>
+                </div>
+                <div class="cs-field">
+                  <span>Throttle Hold</span>
+                  <input type="range" min="0" max="100" value="0" data-el="throttle-slider">
+                  <span data-el="throttle-pct" style="min-width:34px;text-align:right">0%</span>
+                </div>
+                <div class="cs-field">
+                  <span>Paint Style</span>
+                  <div class="cs-swatches" data-el="swatches"></div>
+                </div>
+              </div>
+
+              <div class="cs-panel">
+                <div class="cs-section-label">
+                  <span>Sound Engine Mixer</span>
+                  <span data-el="sound-label"></span>
+                </div>
+                <div class="cs-field">
+                  <span>Sound Profile</span>
+                  <select class="cs-select" data-el="sound-select">
+                    <option value="auto">Auto (Match Current Car)</option>
+                    ${CARS.map((c) => `<option value="${c.id}">${c.name} — ${c.soundLabel}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="cs-field">
+                  <span>Master Volume</span>
+                  <input type="range" min="0" max="100" value="65" data-el="vol-slider">
+                  <span data-el="vol-pct" style="min-width:34px;text-align:right">65%</span>
+                </div>
+                <div class="cs-field">
+                  <span>Exhaust Pitch / Tone</span>
+                  <input type="range" min="70" max="135" value="100" data-el="tone-slider">
+                  <span data-el="tone-pct" style="min-width:34px;text-align:right">1.00x</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      if (mountTarget === document.body) {
+        document.body.style.margin = '0';
+        document.body.style.background = '#07090f';
+      }
+      mountTarget.appendChild(app);
+      this.rootEl = app;
+      this.renderer = new CarCanvasRenderer(app.querySelector('.cs-canvas'));
+
+      this._cacheElements();
+      this._renderCarCards();
+      this._bindEvents();
+      this._syncUI();
+
+      this.lastFrame = performance.now();
+      const loop = (now) => {
+        const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrame) / 1000));
+        this.lastFrame = now;
+        this._stepSimulation(dt);
+        this.renderer.render(this.state, dt);
+        this.rafId = global.requestAnimationFrame(loop);
+      };
+      this.rafId = global.requestAnimationFrame(loop);
+    }
+
+    _cacheElements() {
+      const q = (sel) => this.rootEl.querySelector(`[data-el="${sel}"]`);
+      this.els = {
+        carName: q('car-name'),
+        carBadge: q('car-badge'),
+        carSub: q('car-sub'),
+        carSpecs: q('car-specs'),
+        carGrid: q('car-grid'),
+        gear: q('gear'),
+        rpm: q('rpm'),
+        speed: q('speed'),
+        rpmBar: q('rpm-bar'),
+        swatches: q('swatches'),
+        soundLabel: q('sound-label'),
+        soundSelect: q('sound-select'),
+        throttleSlider: q('throttle-slider'),
+        throttlePct: q('throttle-pct'),
+        volSlider: q('vol-slider'),
+        volPct: q('vol-pct'),
+        toneSlider: q('tone-slider'),
+        tonePct: q('tone-pct'),
+        ignitionBtn: this.rootEl.querySelector('[data-action="ignition"]'),
+        gasBtn: this.rootEl.querySelector('[data-action="gas"]'),
+        brakeBtn: this.rootEl.querySelector('[data-action="brake"]'),
+        hornBtn: this.rootEl.querySelector('[data-action="horn"]'),
+        lightsBtn: this.rootEl.querySelector('[data-action="lights"]')
+      };
+    }
+
+    _renderCarCards() {
+      this.els.carGrid.innerHTML = CARS.map((c, idx) => `
+        <button type="button" class="cs-car-card" data-car-id="${c.id}">
+          <div class="cs-card-top">
+            <span>${idx + 1}. ${c.name}</span>
+            <span class="cs-badge" style="background:${c.accent}">${c.badge}</span>
+          </div>
+          <div class="cs-card-sub">${c.subtitle}</div>
+        </button>
+      `).join('');
+    }
+
+    _renderSwatches() {
+      const car = this.state.car;
+      const html = car.swatches.map((hex) => `
+        <button type="button" class="cs-swatch ${this.state.paint.toLowerCase() === hex.toLowerCase() ? 'active' : ''}"
+          style="background:${hex}" data-paint="${hex}" title="Paint ${hex}"></button>
+      `).join('');
+      this.els.swatches.innerHTML = html + `
+        <input type="color" class="cs-color-input" value="${this.state.paint}" title="Custom paint color">
+      `;
+      this.els.swatches.querySelectorAll('.cs-swatch').forEach((btn) => {
+        btn.addEventListener('click', () => this.setPaint(btn.dataset.paint));
+      });
+      const picker = this.els.swatches.querySelector('.cs-color-input');
+      picker.addEventListener('input', (e) => this.setPaint(e.target.value));
+    }
+
+    _bindEvents() {
+      this.els.carGrid.addEventListener('click', (e) => {
+        const card = e.target.closest('[data-car-id]');
+        if (card) this.setCar(card.dataset.carId);
+      });
+
+      this.els.ignitionBtn.addEventListener('click', () => {
+        if (this.state.running) this.stopEngine();
+        else this.startEngine();
+      });
+
+      const bindHold = (btn, onDown, onUp) => {
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          btn.classList.add('pressed');
+          onDown();
+        });
+        const release = () => {
+          btn.classList.remove('pressed');
+          onUp();
+        };
+        btn.addEventListener('pointerup', release);
+        btn.addEventListener('pointerleave', release);
+        btn.addEventListener('pointercancel', release);
+      };
+
+      bindHold(
+        this.els.gasBtn,
+        () => { this.keys.btnGas = true; if (!this.state.running) this.startEngine(); },
+        () => { this.keys.btnGas = false; }
+      );
+      bindHold(
+        this.els.brakeBtn,
+        () => { this.keys.btnBrake = true; },
+        () => { this.keys.btnBrake = false; }
+      );
+
+      this.els.hornBtn.addEventListener('click', () => this.honk());
+      this.els.lightsBtn.addEventListener('click', () => {
+        this.state.lights = !this.state.lights;
+        this.els.lightsBtn.classList.toggle('on', this.state.lights);
+      });
+
+      this.els.throttleSlider.addEventListener('input', (e) => {
+        const val = Number(e.target.value) / 100;
+        this.state.manualThrottle = val;
+        this.els.throttlePct.textContent = `${Math.round(val * 100)}%`;
+        if (val > 0.05 && !this.state.running) this.startEngine();
+      });
+
+      this.els.soundSelect.addEventListener('change', (e) => {
+        this.setSound(e.target.value);
+      });
+
+      this.els.volSlider.addEventListener('input', (e) => {
+        const v = Number(e.target.value) / 100;
+        this.audio.setVolume(v);
+        this.els.volPct.textContent = `${Math.round(v * 100)}%`;
+      });
+
+      this.els.toneSlider.addEventListener('input', (e) => {
+        const mult = Number(e.target.value) / 100;
+        this.audio.setToneShift(mult);
+        this.els.tonePct.textContent = `${mult.toFixed(2)}x`;
+      });
+
+      this._onKeyDown = (e) => {
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+        const k = e.key.toLowerCase();
+        if (k >= '1' && k <= '6') {
+          const car = CARS[Number(k) - 1];
+          if (car) this.setCar(car.id);
+        } else if (k === 'w' || k === 'arrowup' || e.code === 'Space') {
+          e.preventDefault();
+          this.keys.keyGas = true;
+          if (!this.state.running) this.startEngine();
+        } else if (k === 's' || k === 'arrowdown') {
+          e.preventDefault();
+          this.keys.keyBrake = true;
+        } else if (k === 'h' && !e.repeat) {
+          this.honk();
+        } else if (k === 'l' && !e.repeat) {
+          this.state.lights = !this.state.lights;
+          this.els.lightsBtn.classList.toggle('on', this.state.lights);
+        }
+      };
+
+      this._onKeyUp = (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w' || k === 'arrowup' || e.code === 'Space') {
+          this.keys.keyGas = false;
+        } else if (k === 's' || k === 'arrowdown') {
+          this.keys.keyBrake = false;
+        }
+      };
+
+      global.addEventListener('keydown', this._onKeyDown);
+      global.addEventListener('keyup', this._onKeyUp);
+    }
+
+    _syncUI() {
+      const car = this.state.car;
+      const soundCar = CAR_MAP[this.activeSoundId] || car;
+      this.rootEl.style.setProperty('--cs-accent', car.accent);
+      this.els.carName.textContent = car.name;
+      this.els.carBadge.textContent = car.badge;
+      this.els.carSub.textContent = `${car.subtitle} · Sound: ${soundCar.soundLabel}`;
+      this.els.carSpecs.textContent = `${car.specs.power} · ${car.specs.drive} · ${car.specs.weight}`;
+      this.els.soundLabel.textContent = soundCar.soundLabel;
+      this.els.ignitionBtn.textContent = this.state.running ? 'Stop Engine' : 'Start Engine';
+
+      this.els.carGrid.querySelectorAll('.cs-car-card').forEach((card) => {
+        card.classList.toggle('active', card.dataset.carId === car.id);
+      });
+      this._renderSwatches();
+    }
+
+    _stepSimulation(dt) {
+      const car = this.state.car;
+      const gasHeld = !!(this.keys.btnGas || this.keys.keyGas);
+      const brakeHeld = !!(this.keys.btnBrake || this.keys.keyBrake);
+
+      this.state.throttle = gasHeld ? 1.0 : this.state.manualThrottle;
+      this.state.braking = brakeHeld;
+
+      if (!this.state.running) {
+        this.state.rpm += (0 - this.state.rpm) * Math.min(1, dt * 6);
+        this.state.speed = Math.max(0, this.state.speed - dt * 55);
+      } else {
+        const throttle = this.state.throttle;
+        const speedNorm = this.state.speed / car.maxSpeed;
+
+        // Acceleration & Braking
+        if (brakeHeld) {
+          this.state.speed = Math.max(0, this.state.speed - dt * 155);
+        } else if (throttle > 0.04) {
+          const accel = (car.id === 'electric' || car.id === 'hypercar') ? 108 : 74;
+          this.state.speed = Math.min(car.maxSpeed, this.state.speed + throttle * accel * (1.15 - speedNorm * 0.55) * dt);
+        } else {
+          // Coasting drag
+          this.state.speed = Math.max(0, this.state.speed - (12 + speedNorm * 35) * dt);
+        }
+
+        // Gear calculation
+        const nextGear = throttle < 0.05 && this.state.speed < 4
+          ? 1
+          : Math.min(car.gears, Math.max(1, Math.floor((this.state.speed / car.maxSpeed) * car.gears) + 1));
+
+        if (nextGear > this.state.gear) {
+          this.state.gear = nextGear;
+          this.audio.playGearShift(this.activeSoundId);
+          // Brief RPM dip on upshift
+          this.state.rpm = Math.max(car.idleRpm, this.state.rpm * 0.72);
+        } else {
+          this.state.gear = nextGear;
+        }
+
+        // Target RPM within current gear band + free-rev feel
+        const gearSpan = car.maxSpeed / car.gears;
+        const gearProgress = ((this.state.speed % gearSpan) / gearSpan);
+        const loadRpm = car.idleRpm + (car.redlineRpm - car.idleRpm) * (
+          this.state.speed < 8
+            ? throttle * 0.88
+            : Math.min(1, gearProgress * 0.78 + throttle * 0.35)
+        );
+        const revRate = throttle > 0.1 ? 8.5 : 4.2;
+        this.state.rpm += (loadRpm - this.state.rpm) * Math.min(1, dt * revRate);
+
+        // Bounce lightly off redline
+        if (this.state.rpm > car.redlineRpm * 0.985) {
+          this.state.rpm = car.redlineRpm * (0.95 + Math.random() * 0.04);
+        }
+
+        this.audio.update(this.state.rpm, throttle, speedNorm, car.redlineRpm);
+      }
+
+      // Update HUD telemetry
+      this.els.gear.textContent = !this.state.running ? 'OFF' : (this.state.speed < 2 && this.state.throttle < 0.05 ? 'N' : String(this.state.gear));
+      this.els.rpm.textContent = String(Math.round(this.state.rpm));
+      this.els.speed.textContent = String(Math.round(this.state.speed));
+      this.els.rpmBar.style.width = `${Math.min(100, (this.state.rpm / car.redlineRpm) * 100).toFixed(1)}%`;
+    }
+
+    // --- Public Controls ---
+    setCar(carId) {
+      const next = CAR_MAP[carId];
+      if (!next) return;
+      this.state.car = next;
+      this.state.paint = next.defaultPaint;
+      this.state.gear = 1;
+      this.state.speed = Math.min(this.state.speed, next.maxSpeed);
+      if (this.state.running) {
+        this.state.rpm = next.idleRpm;
+        this.audio.switchProfile(this.activeSoundId);
+      }
+      this._syncUI();
+    }
+
+    setSound(soundId) {
+      this.state.soundMode = soundId === 'auto' || CAR_MAP[soundId] ? soundId : 'auto';
+      if (this.els && this.els.soundSelect) {
+        this.els.soundSelect.value = this.state.soundMode;
+      }
+      if (this.state.running) {
+        this.audio.switchProfile(this.activeSoundId);
+      }
+      this._syncUI();
+    }
+
+    setPaint(hex) {
+      this.state.paint = hex;
+      this._renderSwatches();
+    }
+
+    startEngine() {
+      this.state.running = true;
+      this.state.rpm = this.state.car.idleRpm;
+      this.audio.start(this.activeSoundId, true);
+      this._syncUI();
+    }
+
+    stopEngine() {
+      this.state.running = false;
+      this.audio.stop(false);
+      this._syncUI();
+    }
+
+    setThrottle(amount) {
+      const clamped = Math.max(0, Math.min(1, Number(amount) || 0));
+      this.state.manualThrottle = clamped;
+      if (this.els && this.els.throttleSlider) {
+        this.els.throttleSlider.value = String(Math.round(clamped * 100));
+        this.els.throttlePct.textContent = `${Math.round(clamped * 100)}%`;
+      }
+      if (clamped > 0.05 && !this.state.running) {
+        this.startEngine();
+      }
+    }
+
+    honk() {
+      this.audio.playHorn(this.activeSoundId);
+    }
+
+    destroy() {
+      if (this.rafId) {
+        global.cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      if (this._onKeyDown) global.removeEventListener('keydown', this._onKeyDown);
+      if (this._onKeyUp) global.removeEventListener('keyup', this._onKeyUp);
+      this.audio.stop(true);
+      if (this.rootEl && this.rootEl.parentNode) {
+        this.rootEl.parentNode.removeChild(this.rootEl);
+      }
+      this.rootEl = null;
+    }
+  }
+
+  // =========================================================================
+  // 5. BOOTSTRAP & GLOBAL EXPORT
+  // =========================================================================
+  const instance = new CarStudioApp();
+
+  global.CarStudio = {
+    cars: CARS.map((c) => ({ id: c.id, name: c.name, subtitle: c.subtitle, sound: c.soundLabel })),
+    mount: (target) => instance.mount(target),
+    setCar: (id) => instance.setCar(id),
+    setSound: (id) => instance.setSound(id),
+    setPaint: (hex) => instance.setPaint(hex),
+    startEngine: () => instance.startEngine(),
+    stopEngine: () => instance.stopEngine(),
+    setThrottle: (val) => instance.setThrottle(val),
+    honk: () => instance.honk(),
+    destroy: () => instance.destroy()
+  };
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => instance.mount());
+    } else {
+      instance.mount();
+    }
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
+
+  </script>
+</body>
+</html>
